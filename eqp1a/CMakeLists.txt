@@ -24,10 +24,10 @@ endif()
 if(APPLE)
   list(APPEND OH_FORMATS AU)
 endif()
-juce_add_plugin(OhEq COMPANY_NAME "OH AUDIO" BUNDLE_ID audio.oh.eqp1a
+juce_add_plugin(OhEq COMPANY_NAME "OH AUDIO" BUNDLE_ID "audio.oh.eqp1a"
  PLUGIN_MANUFACTURER_CODE OhAu PLUGIN_CODE Oe1a FORMATS ${OH_FORMATS}
  AAX_IDENTIFIER "audio.oh.eqp1a" AAX_CATEGORY EQ
- AU_IDENTIFIER "audio.oh.eqp1a.au" AU_MAIN_TYPE kAudioUnitType_Effect AU_CATEGORY eAudioUnitCategory_EQ
+ AU_MAIN_TYPE kAudioUnitType_Effect
  PRODUCT_NAME "OH EQP-1A" VST3_CATEGORIES Fx EQ COPY_PLUGIN_AFTER_BUILD FALSE)
 target_sources(OhEq PRIVATE Source/Plugin.cpp)
 target_compile_definitions(OhEq PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0)
