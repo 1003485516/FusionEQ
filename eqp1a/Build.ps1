@@ -46,7 +46,7 @@ try {
    if(!(Test-Path -LiteralPath "$aaxBundle\Contents\x64\OH EQP-1A.aaxplugin")){throw 'Missing AAX binary'}
    if($Sign){
      $w='C:\Program Files\PACEAntiPiracy\Eden\Fusion\Versions\6\bin\wraptool.exe'
-     $signArgs=@('sign','--verbose','--account','87006935','--wcguid','42DE8C00-DA61-11F1-B4E4-00505692AD3E',
+     $signArgs=@('sign','--verbose','--account','87006935','--wcguid','395C3E00-FF02-11F1-A720-00505692AD3E',
        '--signid','66B080E2C066EBC0E655A0D337CBB52B4EA8AA21','--in',$aaxBundle,'--out',$aaxBundle,'--autoinstall','off')
      if($PacePassword){$signArgs+=@('--password',$PacePassword)}
      & $w @signArgs
