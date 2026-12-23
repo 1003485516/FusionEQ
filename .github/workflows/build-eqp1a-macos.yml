@@ -1,0 +1,243 @@
+# ===========================================================================
+#  OH EQP-1A — macOS 自动构建 + 打包 + 签名 + 公证（GitHub Actions）
+#  位于 FusionEQ 仓库，复用已配置的 Secrets（Apple 证书、公证凭证、AAX SDK 私有仓库）
+#  源码位于 eqp1a/ 子目录
+#
+#  触发：
+#    - workflow_dispatch（手动）：
+#        · pace_ready=false（默认）：完整 Apple codesign + productsign + 公证 PKG
+#        · pace_ready=true ：只产出 PACE 待签名产物（AAX 保持未签名）
+#    - 推送到 main 分支：构建校验 + 出 pkg
+#
+#  产物：eqp1a/OH-EQP1A-1.0.0-macOS.pkg（通用二进制，AU + AAX + VST3）
+# ===========================================================================
+name: Build OH EQP-1A macOS
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'eqp1a/**'
+  workflow_dispatch:
+    inputs:
+      pace_ready:
+        description: '只产出 PACE 待签名产物（AAX 保持未 codesign）'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+env:
+  JUCE_VERSION: "7.0.12"
+  AAX_SDK_REPO: ${{ secrets.AAX_SDK_REPO }}
+
+defaults:
+  run:
+    working-directory: eqp1a
+
+jobs:
+  build-macos:
+    name: macOS Universal (VST3 + AU + AAX)
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install build tools (cmake, ninja)
+        working-directory: eqp1a
+        run: |
+          brew install cmake ninja || brew upgrade cmake ninja
+          cmake --version
+          ninja --version
+
+      - name: Read version
+        id: ver
+        run: |
+          V=$(grep -Eo 'project\([^)]*VERSION[[:space:]]+[0-9]+\.[0-9]+\.[0-9]+' CMakeLists.txt \
+                | grep -Eo '[0-9]+\.[0-9]+\.[0-9]+' | head -1)
+          echo "version=${V:-1.0.0}" >> "$GITHUB_OUTPUT"
+          echo "VERSION=${V:-1.0.0}" >> "$GITHUB_ENV"
+
+      - name: Cache JUCE
+        id: cache-juce
+        uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/eqp1a/JUCE
+          key: juce-${{ env.JUCE_VERSION }}
+
+      - name: Download JUCE ${{ env.JUCE_VERSION }}
+        if: steps.cache-juce.outputs.cache-hit != 'true'
+        run: |
+          curl -fsSL -o juce.tar.gz \
+            "https://github.com/juce-framework/JUCE/archive/refs/tags/${{ env.JUCE_VERSION }}.tar.gz"
+          tar -xzf juce.tar.gz
+          mv "JUCE-${{ env.JUCE_VERSION }}" JUCE
+          rm juce.tar.gz
+          echo "OH_JUCE=${{ github.workspace }}/eqp1a/JUCE" >> "$GITHUB_ENV"
+
+      - name: Export OH_JUCE (from cache)
+        if: steps.cache-juce.outputs.cache-hit == 'true'
+        run: echo "OH_JUCE=${{ github.workspace }}/eqp1a/JUCE" >> "$GITHUB_ENV"
+
+      - name: Checkout AAX SDK (private)
+        if: env.AAX_SDK_REPO != ''
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ secrets.AAX_SDK_REPO }}
+          token: ${{ secrets.AAX_SDK_PAT }}
+          path: eqp1a/sdk/aax-sdk
+          fetch-depth: 1
+
+      - name: Locate AAX SDK
+        run: |
+          AAX_ROOT=""
+          if [ -d sdk/aax-sdk ]; then
+            H=$(find sdk/aax-sdk -type f -path '*Interfaces/AAX.h' 2>/dev/null | head -1 || true)
+            if [ -n "$H" ]; then AAX_ROOT=$(dirname "$(dirname "$H")"); echo "[*] AAX SDK: $AAX_ROOT"; fi
+          fi
+          if [ -n "$AAX_ROOT" ]; then
+            echo "AAX_SDK_PATH=$AAX_ROOT" >> "$GITHUB_ENV"
+            echo "HAS_AAX=1" >> "$GITHUB_ENV"
+          else
+            echo "[-] 未配置 AAX SDK Secret，跳过 Pro Tools 版"
+            echo "HAS_AAX=0" >> "$GITHUB_ENV"
+          fi
+
+      - name: Patch JUCE 7.0.12 for macOS 15 SDK
+        run: |
+          if [ -f installer/patch_juce_macos15.py ]; then
+            python3 installer/patch_juce_macos15.py "$OH_JUCE"
+          else
+            echo "[-] 无补丁脚本，跳过"
+          fi
+
+      - name: Configure (CMake)
+        run: |
+          ARGS="-B build_mac -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_OSX_ARCHITECTURES=x86_64;arm64 \
+            -DOH_JUCE=$OH_JUCE \
+            -DOH_PANEL=ON"
+          if [ "$HAS_AAX" = "1" ]; then ARGS="$ARGS -DAAX_SDK_PATH=$AAX_SDK_PATH"; fi
+          cmake $ARGS
+
+      - name: Build
+        run: cmake --build build_mac --config Release
+
+      - name: Import Apple signing certificates
+        env:
+          CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+          CERT_P12_INSTALLER: ${{ secrets.MACOS_CERT_P12_INSTALLER }}
+          CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          CERT_PASSWORD_INSTALLER: ${{ secrets.MACOS_CERT_PASSWORD_INSTALLER }}
+        run: |
+          if [ -z "$CERT_P12" ]; then echo "[-] MACOS_CERT_P12 未配置，跳过签名"; exit 0; fi
+          KEYCHAIN_PATH="$RUNNER_TEMP/app-signing.keychain-db"
+          KEYCHAIN_PASSWORD=$(openssl rand -base64 24)
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          import_one() {
+            local data="$1" pass="$2" tag="$3"
+            local file="$RUNNER_TEMP/import_${tag}.p12"
+            printf '%s' "$data" | tr -d '\r\n' | openssl base64 -d -A -out "$file"
+            security import "$file" -P "$pass" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+            rm -f "$file"; echo "[+] 已导入 $tag 证书"
+          }
+          import_one "$CERT_P12" "$CERT_PASSWORD" app
+          if [ -n "$CERT_P12_INSTALLER" ]; then
+            P2="${CERT_PASSWORD_INSTALLER:-$CERT_PASSWORD}"
+            import_one "$CERT_P12_INSTALLER" "$P2" installer
+          fi
+          if curl -fsSL -o "$RUNNER_TEMP/DeveloperIDG2CA.cer" \
+               "https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer"; then
+            security import "$RUNNER_TEMP/DeveloperIDG2CA.cer" -k "$KEYCHAIN_PATH" -T /usr/bin/codesign 2>/dev/null || true
+          fi
+          security list-keychains -d user -s "$KEYCHAIN_PATH"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          echo "KEYCHAIN_PATH=$KEYCHAIN_PATH" >> "$GITHUB_ENV"
+
+      - name: Codesign binaries (VST3 / AU / AAX)
+        env:
+          MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+          PACE_READY: ${{ inputs.pace_ready }}
+        run: |
+          if [ -z "${KEYCHAIN_PATH:-}" ]; then echo "[-] 未导入证书，跳过 codesign"; exit 0; fi
+          if [ -n "$MACOS_SIGN_IDENTITY" ]; then IDENTITY="$MACOS_SIGN_IDENTITY"
+          else IDENTITY=$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" | grep "Developer ID Application" | head -1 | awk -F'"' '{print $2}')
+          fi
+          if [ -z "$IDENTITY" ]; then echo "[X] 未找到 Developer ID Application 证书"; exit 1; fi
+          echo "[*] Signing identity: $IDENTITY"
+          ART=build_mac/OhEq_artefacts/Release
+          SIGN=(codesign --force --options runtime --timestamp --keychain "$KEYCHAIN_PATH" --sign "$IDENTITY")
+          "${SIGN[@]}" "$ART/VST3/OH EQP-1A.vst3"
+          "${SIGN[@]}" "$ART/AU/OH EQP-1A.component"
+          if [ -d "$ART/AAX/OH EQP-1A.aaxplugin" ]; then
+            if [ "${PACE_READY:-}" = "true" ]; then
+              echo "[*] PACE-ready：AAX 保持未签名，留给 Mac 本机 wraptool"
+              codesign --remove-signature "$ART/AAX/OH EQP-1A.aaxplugin" 2>/dev/null || true
+            else
+              "${SIGN[@]}" "$ART/AAX/OH EQP-1A.aaxplugin"
+            fi
+          fi
+
+      - name: Package .pkg
+        if: ${{ always() && inputs.pace_ready != true }}
+        env:
+          MACOS_INSTALLER_IDENTITY: ${{ secrets.MACOS_INSTALLER_IDENTITY }}
+        run: bash ./installer/make_pkg.sh
+
+      - name: Notarize & staple PKG
+        if: ${{ always() && inputs.pace_ready != true }}
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          MACOS_INSTALLER_IDENTITY: ${{ secrets.MACOS_INSTALLER_IDENTITY }}
+        run: |
+          PKG="OH-EQP1A-${VERSION}-macOS.pkg"
+          if [ ! -f "$PKG" ]; then echo "[*] $PKG 不存在，跳过公证"; exit 0; fi
+          if [ -z "${MACOS_INSTALLER_IDENTITY:-}" ] || [ -z "${APPLE_ID:-}" ] || \
+             [ -z "${APPLE_APP_SPECIFIC_PASSWORD:-}" ] || [ -z "${APPLE_TEAM_ID:-}" ]; then
+            echo "[*] 公证凭证未配齐，跳过 notarize"; exit 0
+          fi
+          echo "[*] 提交公证 ..."
+          xcrun notarytool submit "$PKG" --apple-id "$APPLE_ID" \
+            --password "$APPLE_APP_SPECIFIC_PASSWORD" --team-id "$APPLE_TEAM_ID" \
+            --wait --timeout 30m
+          echo "[*] 装订公证票据 ..."
+          xcrun stapler staple "$PKG"
+          spctl -a -vvv -t install "$PKG" || true
+          shasum -a 256 "$PKG" > "$PKG.sha256"
+          cat "$PKG.sha256"
+
+      - name: Upload artifact (pkg + checksum)
+        if: ${{ always() && inputs.pace_ready != true }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: OH-EQP1A-macOS
+          path: |
+            eqp1a/OH-EQP1A-${{ steps.ver.outputs.version }}-macOS.pkg
+            eqp1a/OH-EQP1A-${{ steps.ver.outputs.version }}-macOS.pkg.sha256
+          if-no-files-found: error
+
+      - name: Package PACE-ready artefacts
+        if: ${{ always() && inputs.pace_ready == true }}
+        run: |
+          ART=build_mac/OhEq_artefacts/Release
+          if [ ! -d "$ART/AAX/OH EQP-1A.aaxplugin" ]; then echo "[X] AAX 产物缺失"; exit 1; fi
+          ditto -c -k --keepParent --norsrc "$ART" OH-EQP1A-PACE-ready.zip
+          shasum -a 256 OH-EQP1A-PACE-ready.zip > OH-EQP1A-PACE-ready.zip.sha256
+          ls -lh OH-EQP1A-PACE-ready.zip
+
+      - name: Upload PACE-ready artefact
+        if: ${{ always() && inputs.pace_ready == true }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: OH-EQP1A-PACE-ready
+          path: |
+            eqp1a/OH-EQP1A-PACE-ready.zip
+            eqp1a/OH-EQP1A-PACE-ready.zip.sha256
+          if-no-files-found: error

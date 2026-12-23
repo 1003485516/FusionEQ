@@ -1,0 +1,206 @@
+{
+  "width": 2052,
+  "height": 567,
+  "controls": [
+    {
+      "id": "lfBoost",
+      "name": "低频提升",
+      "x": 462,
+      "y": 147,
+      "start": 3,
+      "limit": 10,
+      "sweep": 134,
+      "size": 0.84,
+      "type": "rotary",
+      "unit": "",
+      "region": [
+        354,
+        33,
+        216,
+        228
+      ]
+    },
+    {
+      "id": "lfAtten",
+      "name": "低频衰减",
+      "x": 798,
+      "y": 147,
+      "start": 1,
+      "limit": 10,
+      "sweep": 134,
+      "size": 0.84,
+      "type": "rotary",
+      "unit": "",
+      "region": [
+        690,
+        33,
+        216,
+        228
+      ]
+    },
+    {
+      "id": "hfBoost",
+      "name": "高频提升",
+      "x": 1182,
+      "y": 147,
+      "start": 6,
+      "limit": 10,
+      "sweep": 134,
+      "size": 0.84,
+      "type": "rotary",
+      "unit": "",
+      "region": [
+        1074,
+        33,
+        216,
+        228
+      ]
+    },
+    {
+      "id": "hfAtten",
+      "name": "高频衰减",
+      "x": 1518,
+      "y": 147,
+      "start": 2,
+      "limit": 10,
+      "sweep": 134,
+      "size": 0.84,
+      "type": "rotary",
+      "unit": "",
+      "region": [
+        1410,
+        33,
+        216,
+        228
+      ]
+    },
+    {
+      "id": "hfCutFreq",
+      "name": "高频衰减频率",
+      "x": 1824,
+      "y": 152,
+      "start": 1,
+      "limit": 2,
+      "sweep": 38,
+      "stops": [
+        5,
+        10,
+        20
+      ],
+      "size": 0.88,
+      "type": "select",
+      "unit": "kHz",
+      "region": [
+        1714,
+        38,
+        220,
+        228
+      ]
+    },
+    {
+      "id": "lowFreq",
+      "name": "低频频率",
+      "x": 630,
+      "y": 398,
+      "start": 2,
+      "limit": 3,
+      "sweep": 51,
+      "stops": [
+        20,
+        30,
+        60,
+        100
+      ],
+      "size": 0.88,
+      "type": "select",
+      "unit": "Hz",
+      "region": [
+        520,
+        284,
+        220,
+        228
+      ]
+    },
+    {
+      "id": "bandwidth",
+      "name": "高频带宽",
+      "x": 990,
+      "y": 398,
+      "start": 5,
+      "limit": 10,
+      "sweep": 134,
+      "size": 0.8,
+      "type": "rotary",
+      "unit": "",
+      "region": [
+        886,
+        288,
+        208,
+        220
+      ]
+    },
+    {
+      "id": "highFreq",
+      "name": "高频提升频率",
+      "x": 1350,
+      "y": 398,
+      "start": 4,
+      "limit": 6,
+      "sweep": 78,
+      "stops": [
+        3,
+        4,
+        5,
+        8,
+        10,
+        12,
+        16
+      ],
+      "size": 0.88,
+      "type": "select",
+      "unit": "kHz",
+      "region": [
+        1240,
+        284,
+        220,
+        228
+      ]
+    },
+    {
+      "id": "engaged",
+      "name": "均衡开关",
+      "x": 200,
+      "y": 398,
+      "start": 1,
+      "limit": 1,
+      "sweep": 0,
+      "size": 1,
+      "type": "toggle",
+      "unit": "",
+      "region": [
+        120,
+        314,
+        160,
+        168
+      ]
+    },
+    {
+      "id": "power",
+      "name": "电源",
+      "x": 1730,
+      "y": 398,
+      "start": 1,
+      "limit": 1,
+      "sweep": 0,
+      "size": 1,
+      "type": "toggle",
+      "unit": "",
+      "region": [
+        1648,
+        302,
+        324,
+        192
+      ]
+    }
+  ]
+}
